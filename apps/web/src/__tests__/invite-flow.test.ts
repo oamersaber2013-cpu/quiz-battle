@@ -64,6 +64,96 @@ it("keeps a copied invitation on a fresh Arabic phone until the guest explicitly
   expect(useGameStore.getState().username).toBe("زائر_12");
 });
 
+const success = (body: unknown) => ({ ok: true, json: async () => body });
+const guest = { userId: "guest-1", username: "Warrior42", token: "fixture-token", isGuest: true };
+async function openInvite() {
+  location("?join=LJ34WX&lang=en");
+  await act(async () => { view = create(createElement(HomePage)); });
+}
+function submitInvite() {
+  return view.root.findByType("form").props.onSubmit({ preventDefault: jest.fn() });
+}
+
+it.each(["service", "network", "html"])("recovers a %s interruption with one guest and one navigation", async failure => {
+  if (failure === "network") mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  else if (failure === "html") mockFetch.mockResolvedValueOnce({ ok: true, json: async () => JSON.parse("<html>") });
+  else mockFetch.mockResolvedValueOnce({ ok: false, status: 503 });
+  mockFetch.mockResolvedValueOnce(success({ gameId: "invited-room" })).mockResolvedValueOnce(success(guest));
+  await openInvite();
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = submitInvite(); void submitInvite(); });
+  expect(text(view.root.findByProps({ role: "status" }).props.children)).toContain("Retrying");
+  await act(async () => { await jest.advanceTimersByTimeAsync(3000); await attempt; });
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+    "https://quiz.example/api/games/join/LJ34WX", "https://quiz.example/api/games/join/LJ34WX", "https://quiz.example/api/auth/guest",
+  ]);
+  expect(JSON.parse(mockFetch.mock.calls[2][1].body)).toEqual({});
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).toHaveBeenCalledWith("/lobby/invited-room");
+});
+
+it.each(["lookup", "guest", "unmount"])("cancels a pending %s without applying late responses", async stage => {
+  if (stage === "guest") mockFetch.mockResolvedValueOnce(success({ gameId: "invited-room" }));
+  let finish!: (response: unknown) => void;
+  mockFetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await openInvite();
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = submitInvite(); });
+  act(() => {
+    if (stage === "unmount") { view.unmount(); view = undefined; }
+    else { const back = button("Back"); expect(back.props.disabled).toBeFalsy(); back.props.onClick(); }
+  });
+  expect(mockFetch.mock.calls.at(-1)?.[1]?.signal.aborted).toBe(true);
+  await act(async () => { finish(success(stage === "guest" ? guest : { gameId: "invited-room" })); await attempt; });
+  expect(mockFetch).toHaveBeenCalledTimes(stage === "guest" ? 2 : 1);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  expect(useGameStore.getState().userId).toBeNull();
+});
+
+it.each([[404, "Invalid join code"], [410, "Invalid join code"], [429, "Too many attempts"]] as const)(
+  "keeps a %i room lookup on the form without retrying or allocating a guest", async (status, message) => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status });
+    await openInvite();
+    await act(async () => { await submitInvite(); });
+    expect(text(view.root.findByProps({ role: "alert" }).props.children)).toContain(message);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("does not replay guest creation after losing the response", async () => {
+  mockFetch.mockResolvedValueOnce(success({ gameId: "invited-room" })).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await openInvite();
+  await act(async () => { await submitInvite(); await jest.advanceTimersByTimeAsync(100000); });
+  expect(text(view.root.findByProps({ role: "alert" }).props.children)).toMatch(/guest/i);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+it("ends a stalled room lookup and leaves the same invitation ready to retry", async () => {
+  mockFetch.mockImplementationOnce((_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
+  }));
+  await openInvite();
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = submitInvite(); await jest.advanceTimersByTimeAsync(4000); });
+  expect(text(view.root.findByProps({ role: "status" }).props.children)).toContain("longer to respond");
+  await act(async () => { await jest.advanceTimersByTimeAsync(95000); await attempt; });
+  expect(text(view.root.findByProps({ role: "alert" }).props.children)).toContain("game server");
+  expect(view.root.findByProps({ type: "submit" }).props.disabled).toBe(false);
+  expect(view.root.findByProps({ "aria-labelledby": "join-code-heading" }).props.value).toBe("LJ34WX");
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+it("stops retries when the browser reports that it is offline", async () => {
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: false } });
+  mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await openInvite();
+  await act(async () => { await submitInvite(); });
+  expect(text(view.root.findByProps({ role: "alert" }).props.children)).toContain("offline");
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
 it("resumes an older direct room invitation after choosing a guest name", async () => {
   location("?room=older-room&lang=en&spectate=true");
   await act(async () => { view = create(createElement(HomePage)); });

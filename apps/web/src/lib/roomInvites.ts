@@ -1,3 +1,5 @@
+import { hostedGameOrigin } from "./apiOrigin";
+
 export function normalizeRoomCode(value: string): string {
   return value
     .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 0x0660))
@@ -15,7 +17,7 @@ export function isRoomId(value: unknown): value is string {
 
 export function createRoomInviteUrl(origin: string, code: string, language: "en" | "ar"): string {
   const path = createRoomInvitePath({ code, language });
-  return path ? new URL(path, origin).toString() : "";
+  return path ? new URL(path, hostedGameOrigin(origin) ?? origin).toString() : "";
 }
 
 export function createRoomInvitePath({ code = "", roomId, language, spectate = false }: {

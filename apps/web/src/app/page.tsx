@@ -1,5 +1,6 @@
 "use client";
 import { getApiOrigin } from "@/lib/apiOrigin";
+import { lookupRoomCode } from "@/lib/lookupRoomCode";
 import { createRoomInvitePath, isRoomCode, isRoomId, normalizeRoomCode } from "@/lib/roomInvites";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -293,8 +294,9 @@ const T = {
   joinErrors: {
     format: { en: "Enter a 6-character room code", ar: "أدخل رمز غرفة مكوناً من 6 خانات" },
     invalid: { en: "Invalid join code", ar: "رمز الغرفة غير صحيح" },
-    guest: { en: "Failed to create guest account", ar: "فشل إنشاء حساب ضيف" },
-    connection: { en: "Could not connect. Check your connection and try again.", ar: "تعذر الاتصال. تحقق من اتصالك ثم حاول مرة أخرى." },
+    guest: { en: "Guest sign-in could not finish. Please try again.", ar: "تعذر إكمال الدخول كضيف. حاول مرة أخرى." },
+    unavailable: { en: "The game server couldn’t open this room. Please try again.", ar: "تعذر على خادم اللعبة فتح هذه الغرفة. حاول مرة أخرى." },
+    offline: { en: "You appear to be offline. Reconnect and try again.", ar: "يبدو أنك غير متصل بالإنترنت. أعد الاتصال ثم حاول مرة أخرى." },
     rateLimited: { en: "Too many attempts. Wait a minute and try again.", ar: "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى." },
   },
   warriorName: { en: "Your Battle Name", ar: "اسم المحارب الخاص بك" },
@@ -320,6 +322,8 @@ export default function HomePage() {
   const [selectedTopics, setSelectedTopics] = useState<string[]>(["trivia"]);
   const [joinCode, setJoinCode] = useState("");
   const [joinError, setJoinError] = useState<keyof typeof T.joinErrors | null>(null);
+  const [joinWait, setJoinWait] = useState<"slow" | "retrying" | null>(null);
+  const joinRequest = useRef<AbortController | null>(null);
   const [invitedRoomId, setInvitedRoomId] = useState<string | null>(null);
   const [invitedAsSpectator, setInvitedAsSpectator] = useState(false);
   const [entryReady, setEntryReady] = useState(false);
@@ -352,6 +356,10 @@ export default function HomePage() {
 
 
   useEffect(() => { if (view !== "create") setRoomPassword(""); }, [view]);
+  useEffect(() => () => {
+    joinRequest.current?.abort();
+    joinRequest.current = null;
+  }, []);
 
   useEffect(() => {
     setEntryReady(true);
@@ -493,36 +501,49 @@ export default function HomePage() {
 
   async function handleJoinGame(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (loading || !canJoin || invalidName) return;
+    if (loading || joinRequest.current || !canJoin || invalidName) return;
+    const request = new AbortController();
+    joinRequest.current = request;
+    let failure: "unavailable" | "guest" = "unavailable";
+    let deadline = setTimeout(() => request.abort(), 95000);
+    const slowNotice = setTimeout(() => {
+      if (joinRequest.current === request) setJoinWait(previous => previous ?? "slow");
+    }, 4000);
     setJoinError(null);
+    setJoinWait(null);
     setLoading(true);
     try {
       let roomId = invitedRoomId;
       if (!roomId) {
-        const lookup = await fetch(`${API}/api/games/join/${joinCode}`);
-        if (!lookup.ok) {
-          setJoinError(lookup.status === 404 ? "invalid" : lookup.status === 429 ? "rateLimited" : "connection");
+        const lookup = await lookupRoomCode(`${API}/api/games/join/${joinCode}`, request.signal, () => setJoinWait("retrying"));
+        if (joinRequest.current !== request) return;
+        if ("error" in lookup) {
+          setJoinError(lookup.error);
           return;
         }
-        const { gameId } = await lookup.json();
-        if (!isRoomId(gameId)) {
-          setJoinError("connection");
-          return;
-        }
-        roomId = gameId;
+        if (request.signal.aborted) throw new Error("Room lookup timed out");
+        roomId = lookup.roomId;
       }
 
       if (!useGameStore.getState().userId) {
+        failure = "guest";
+        setJoinWait(previous => previous === "retrying" ? "slow" : previous);
+        clearTimeout(deadline);
+        deadline = setTimeout(() => request.abort(), 95000);
         const res = await fetch(`${API}/api/auth/guest`, {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username: guestName || undefined }),
         });
+        if (joinRequest.current !== request) return;
         if (!res.ok) {
           setJoinError(res.status === 429 ? "rateLimited" : "guest");
           return;
         }
         const data = await res.json();
+        if (joinRequest.current !== request) return;
+        if (request.signal.aborted || !data?.userId || !data.username || !data.token) throw new Error("Guest sign-in incomplete");
         setAuth(data);
         setInputUsername(data.username);
         connectSocket(data.userId, data.username, data.token, true);
@@ -530,10 +551,27 @@ export default function HomePage() {
 
       router.push(`/lobby/${encodeURIComponent(roomId)}${invitedAsSpectator ? "?spectate=true" : ""}`);
     } catch {
-      setJoinError("connection");
+      if (joinRequest.current === request) setJoinError(navigator.onLine === false ? "offline" : failure);
     } finally {
-      setLoading(false);
+      clearTimeout(slowNotice);
+      clearTimeout(deadline);
+      if (joinRequest.current === request) {
+        joinRequest.current = null;
+        setJoinWait(null);
+        setLoading(false);
+      }
     }
+  }
+
+  function leaveJoinForm() {
+    joinRequest.current?.abort();
+    joinRequest.current = null;
+    setLoading(false);
+    setJoinWait(null);
+    returnToJoinButton.current = true;
+    setInvitedRoomId(null);
+    setInvitedAsSpectator(false);
+    setView("home");
   }
 
   const modes = MODE_THEMES;
@@ -724,8 +762,8 @@ export default function HomePage() {
         </section>}
 
         {view === "join" && <section className={styles.joinShell}>
-          <button type="button" className={styles.backButton} disabled={loading} onClick={() => { returnToJoinButton.current = true; setInvitedRoomId(null); setInvitedAsSpectator(false); setView("home"); }}>{T.back[language]}</button>
-          <form className={styles.joinCard} onSubmit={handleJoinGame} aria-busy={loading}>
+          <button type="button" className={styles.backButton} onClick={leaveJoinForm}>{T.back[language]}</button>
+          <form className={styles.joinCard} onSubmit={handleJoinGame}>
             <h1 id="join-code-heading">{invitedRoomId ? (isRTL ? "الانضمام إلى الغرفة" : "Join invited room") : (isRTL ? "كود الانضمام" : "Join Code")}</h1>
             <p id="join-code-help" className={styles.intro}>{canJoin ? inviteHelp
               : (isRTL ? "أدخل رمز الغرفة المكون من 6 خانات." : "Enter the 6-character room code.")}</p>
@@ -734,7 +772,11 @@ export default function HomePage() {
               value={joinCode} onChange={event => { setJoinCode(normalizeRoomCode(event.target.value)); setJoinError(null); }} placeholder="ABCXYZ" maxLength={32} />}
             {nameField}
             {joinError && <p id="join-code-error" role="alert" className={styles.error}>{T.joinErrors[joinError][language]}</p>}
-            <button type="submit" ref={joinSubmit} className={styles.primaryButton} disabled={loading || !canJoin || invalidName}>{loading
+            {joinError === "invalid" && <p className={styles.intro}>{isRTL ? "إذا انتهت الغرفة، اطلب رمزًا جديدًا من المضيف." : "If the room has closed, ask the host for a new code."}</p>}
+            {joinWait && <p role="status" className={styles.intro}>{joinWait === "retrying"
+              ? (isRTL ? "جارٍ إعادة التحقق من الرمز تلقائيًا أثناء الاتصال بالخادم…" : "Retrying your room code while the game server connects…")
+              : (isRTL ? "يستغرق خادم اللعبة وقتًا أطول للرد…" : "The game server is taking longer to respond…")}</p>}
+            <button type="submit" ref={joinSubmit} className={styles.primaryButton} aria-busy={loading} disabled={loading || !canJoin || invalidName}>{loading
               ? invitedAsSpectator ? (isRTL ? "جارٍ فتح المعركة..." : "Opening match...") : (isRTL ? "جارٍ الانضمام..." : "Joining...")
               : invitedAsSpectator ? (isRTL ? "شاهد المعركة" : "Watch match") : (isRTL ? "انضم إلى الغرفة" : "Join room")}</button>
             {invitedRoomId && <button type="button" className={styles.textButton} disabled={loading} onClick={() => { setInvitedRoomId(null); setInvitedAsSpectator(false); setJoinCode(""); setJoinError(null); }}>

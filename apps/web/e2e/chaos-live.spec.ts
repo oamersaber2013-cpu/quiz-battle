@@ -20,7 +20,7 @@ function observe(page: Page) {
   };
   page.on("websocket", socket => socket.on("framereceived", ({ payload }) => record(String(payload))));
   page.on("response", response => {
-    if (response.request().method() === "GET" && response.url().includes("/socket.io/?")) void response.text().then(record).catch(() => {});
+    if (response.request().method() === "GET" && /^\/socket\.io\/?$/.test(new URL(response.url()).pathname)) void response.text().then(record).catch(() => {});
   });
   return { events, errors };
 }

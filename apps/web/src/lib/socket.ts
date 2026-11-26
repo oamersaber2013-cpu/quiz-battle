@@ -16,6 +16,7 @@ function createSocket(auth: TypedSocket["auth"]): TypedSocket {
   const directTransports = ["websocket", "polling"];
   const client: TypedSocket = io(API_URL, {
     autoConnect: false,
+    ...(API_URL && API_URL === process.env.NEXT_PUBLIC_GAME_SITE_ORIGIN ? { addTrailingSlash: false } : {}),
     transports: directTransports,
     tryAllTransports: true,
     timeout: directTransportTimeout,

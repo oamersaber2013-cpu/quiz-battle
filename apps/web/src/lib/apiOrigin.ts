@@ -22,7 +22,14 @@ export function isPrivateNetworkHost(hostname: string): boolean {
   );
 }
 
-export function resolveApiOrigin(configured: string | undefined, frontend?: FrontendLocation): string {
+export function hostedGameOrigin(origin: string | undefined, gameSite = process.env.NEXT_PUBLIC_GAME_SITE_ORIGIN): string | undefined {
+  if (gameSite && (origin === gameSite || origin === gameSite.replace(/^https:/, "http:"))) return gameSite;
+  return undefined;
+}
+
+export function resolveApiOrigin(configured: string | undefined, frontend?: FrontendLocation, gameSite = process.env.NEXT_PUBLIC_GAME_SITE_ORIGIN): string {
+  const hosted = hostedGameOrigin(frontend?.origin, gameSite);
+  if (hosted) return hosted;
   const localFrontend = Boolean(frontend && isLoopbackHost(frontend.hostname));
   if (configured) {
     try {

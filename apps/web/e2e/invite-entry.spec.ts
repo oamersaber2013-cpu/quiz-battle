@@ -2,6 +2,32 @@ import { expect, test } from "@playwright/test";
 
 test.use({ serviceWorkers: "block" });
 
+test("joins once with an assigned name when an invitation lookup wakes up", async ({ page }) => {
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
+  let lookups = 0;
+  let guestRequests = 0;
+  await page.routeWebSocket(/socket\.io/, socket => socket.close());
+  await page.route("**/api/games/join/AB12CD", async route => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    lookups++;
+    if (lookups === 1) return route.fulfill({ status: 503, headers: cors, contentType: "text/html", body: "Starting service…" });
+    await route.fulfill({ headers: cors, json: { gameId: "invite-recovery" } });
+  });
+  await page.route("**/api/auth/guest", async route => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    guestRequests++;
+    expect(route.request().postDataJSON()).toEqual({});
+    await route.fulfill({ headers: cors, json: { userId: "invite-guest", username: "Warrior00112233", token: "fixture-token", isGuest: true } });
+  });
+  await page.goto("/?join=AB12CD&lang=en");
+  await expect(page.getByRole("textbox", { name: "Enter your warrior name", exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: "Join room", exact: true }).click();
+  await expect(page).toHaveURL(/\/lobby\/invite-recovery$/, { timeout: 15000 });
+  expect(lookups).toBe(2);
+  expect(guestRequests).toBe(1);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("quiz-battle-storage") || "{}").state?.username)).toBe("Warrior00112233");
+});
+
 test("opens a fresh Arabic invitation and explains an expired code without losing it", async ({ page }) => {
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
   let guestRequests = 0;

@@ -6,6 +6,7 @@ test.skip(process.env.PLAYWRIGHT_LIVE_PAIR !== "1" || !api, "Opt in to a real tw
 test.use({ serviceWorkers: "block", trace: "off" });
 
 type Packet = { event: string; at: number; data: any };
+const socketPath = /^\/socket\.io\/?$/;
 function watchTransport(page: Page) {
   const packets: Packet[] = [];
   const errors: string[] = [];
@@ -22,19 +23,19 @@ function watchTransport(page: Page) {
     }
   };
   page.on("websocket", socket => {
-    if (!new URL(socket.url()).pathname.startsWith("/socket.io/")) return;
+    if (!socketPath.test(new URL(socket.url()).pathname)) return;
     transports.push("websocket");
     socket.on("framesent", frame => read(frame.payload, true));
     socket.on("framereceived", frame => read(frame.payload, false));
   });
   page.on("request", req => {
     const url = new URL(req.url());
-    if (url.pathname !== "/socket.io/" || url.searchParams.get("transport") !== "polling") return;
+    if (!socketPath.test(url.pathname) || url.searchParams.get("transport") !== "polling") return;
     if (!url.searchParams.has("sid") && req.method() === "GET") transports.push("polling");
     if (req.method() === "POST") read(req.postData() || "", true);
   });
   page.on("response", response => {
-    if (new URL(response.url()).pathname === "/socket.io/" && response.request().method() === "GET") {
+    if (socketPath.test(new URL(response.url()).pathname) && response.request().method() === "GET") {
       void response.text().then(body => read(body, false)).catch(() => {});
     }
   });
@@ -69,7 +70,7 @@ test("admits the invited player promptly and saves both first fast choices in Ch
   const names = [hostName, peerName];
   try {
     if (delayedPollingStep === "handshake" || delayedPollingStep === "ack") {
-      await context.route(url => url.pathname === "/socket.io/" && url.searchParams.get("transport") === "polling", async route => {
+      await context.route(url => socketPath.test(url.pathname) && url.searchParams.get("transport") === "polling", async route => {
         const req = route.request();
         const hasSid = new URL(req.url()).searchParams.has("sid");
         if (heldRequests || req.method() !== "GET") return route.continue();

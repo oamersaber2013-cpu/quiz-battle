@@ -244,6 +244,14 @@ export const gamesRouter: FastifyPluginAsync = async (app) => {
     return reply.status(404).send({ error: "Game not found" });
   });
 
+  // A direct invite can be checked before sign-in, including for private rooms.
+  app.get<{ Params: { gameId: string } }>("/invite/:gameId", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const game = getActiveGame(req.params.gameId);
+    if (!game) return reply.status(404).send({ error: "Game not found" });
+    return reply.send({ gameId: game.gameId });
+  });
+
   // GET /api/games/:gameId — Get game state (lobby info)
   app.get<{ Params: { gameId: string } }>("/:gameId", async (req, reply) => {
     const game = getActiveGame(req.params.gameId);

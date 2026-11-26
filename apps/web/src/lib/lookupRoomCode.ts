@@ -16,7 +16,7 @@ function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Only the read-only lookup is safe to replay while the service wakes up. */
-export async function lookupRoomCode(url: string, signal: AbortSignal, onRetry: () => void): Promise<LookupResult> {
+export async function lookupRoomInvite(url: string, signal: AbortSignal, onRetry: () => void): Promise<LookupResult> {
   const delays = [2000, 4000, 8000, 12000, 15000, 15000, 15000, 15000];
   for (let attempt = 0; !signal.aborted; attempt++) {
     try {

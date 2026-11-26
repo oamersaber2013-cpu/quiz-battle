@@ -58,6 +58,7 @@ async function chooseFirstAnswer(page: Page, question: any) {
   }
   if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await answer.tap();
   else await answer.click();
+  return answer;
 }
 
 for (const extraTime of [false, true]) {
@@ -108,9 +109,11 @@ for (const extraTime of [false, true]) {
       expect(summary).toMatchObject({ customSettings: settings, totalRounds: rounds, maxPlayers: 2 });
       await overflow(page);
 
-      await arabicHome(peer, guestName, baseURL!);
-      await peer.getByRole("button", { name: "انضمام عبر الكود", exact: true }).click();
-      await peer.getByRole("textbox", { name: /كود الانضمام/ }).fill(room.joinCode);
+      const invite = await page.getByRole("textbox", { name: "رابط الدعوة", exact: true }).inputValue();
+      expect(new URL(invite).origin).toBe(new URL(baseURL!).origin);
+      await peer.goto(invite);
+      await expect(peer.getByRole("textbox", { name: /كود الانضمام/ })).toHaveValue(room.joinCode);
+      await peer.getByRole("textbox", { name: "ادخل اسمك" }).fill(guestName);
       await peer.getByRole("button", { name: "انضم إلى الغرفة", exact: true }).click();
       await peer.waitForURL(`**/lobby/${room.gameId}`);
       await expect(page.getByText(guestName, { exact: true })).toBeVisible();
@@ -119,7 +122,8 @@ for (const extraTime of [false, true]) {
       const outsiders = await page.request.post(`${api}/api/auth/guest`, { headers: { Origin: baseURL! }, data: { username: `مخصص زائد ${stamp}` } });
       expect(outsiders.status()).toBe(200);
       const identity = await outsiders.json();
-      outsider = io(api!, { auth: { token: identity.token }, extraHeaders: { Origin: baseURL! }, reconnection: false });
+      outsider = io(api!, { auth: { token: identity.token }, extraHeaders: { Origin: baseURL! }, reconnection: false,
+        addTrailingSlash: new URL(api!).origin !== new URL(baseURL!).origin });
       await expect.poll(() => outsider!.connected).toBe(true);
       expect(await outsider.timeout(10000).emitWithAck("game:join", { gameId: room.gameId })).toMatchObject({ success: false, error: "Game is full" });
       outsider.disconnect();
@@ -156,13 +160,25 @@ for (const extraTime of [false, true]) {
             const layer = element.parentElement!;
             return { position: getComputedStyle(layer).position, pointerEvents: getComputedStyle(layer).pointerEvents };
           })).toEqual({ position: "fixed", pointerEvents: "none" });
-          await chooseFirstAnswer(peer, question);
+          const peerAnswer = await chooseFirstAnswer(peer, question);
+          const receipt = await nextEvent(opponent.events, "game:answerAccepted", data => data.questionId === question.id);
           await expect.poll(async () => Number(await page.getByRole("timer").first().textContent())).toBeGreaterThan(5);
           await testInfo.attach("Custom mobile Extra time", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
           // The host answers after the configured base window to prove the server honors its personal extension.
-          await page.waitForTimeout(Math.max(0, 5700 - (Date.now() - event.receivedAt)));
-          await expect(page.locator("[data-power-notice]")).toHaveCount(0);
-          await chooseFirstAnswer(page, question);
+          await Promise.all([
+            (async () => {
+              await peer.reload({ waitUntil: "domcontentloaded" });
+              const sync = await nextEvent(opponent.events, "game:stateSync", data =>
+                data.room.currentQuestion?.id === question.id && data.room.answeredAt === receipt.data.answeredAt);
+              expect(sync.data.room.selectedAnswer).toBe(receipt.data.answer);
+              await expect(peerAnswer).toBeDisabled();
+            })(),
+            (async () => {
+              await page.waitForTimeout(Math.max(0, 5700 - (Date.now() - event.receivedAt)));
+              await expect(page.locator("[data-power-notice]")).toHaveCount(0);
+              await chooseFirstAnswer(page, question);
+            })(),
+          ]);
         } else {
           await Promise.all([chooseFirstAnswer(page, question), chooseFirstAnswer(peer, question)]);
           expect(host.events.some(item => item.name === "game:powerUpSelectStart")).toBe(false);

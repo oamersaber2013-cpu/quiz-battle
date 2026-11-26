@@ -1,6 +1,6 @@
 "use client";
 import { getApiOrigin } from "@/lib/apiOrigin";
-import { lookupRoomCode } from "@/lib/lookupRoomCode";
+import { lookupRoomInvite } from "@/lib/lookupRoomCode";
 import { createRoomInvitePath, isRoomCode, isRoomId, normalizeRoomCode } from "@/lib/roomInvites";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -294,6 +294,7 @@ const T = {
   joinErrors: {
     format: { en: "Enter a 6-character room code", ar: "أدخل رمز غرفة مكوناً من 6 خانات" },
     invalid: { en: "No open room uses this code. Check the code or ask the host for a new invite.", ar: "لا توجد غرفة مفتوحة بهذا الرمز. تحقق من الرمز أو اطلب دعوة جديدة من المضيف." },
+    missingInvite: { en: "This invite doesn’t lead to an open room. Ask the host for a new invite.", ar: "لا توجد غرفة مفتوحة لهذه الدعوة. اطلب دعوة جديدة من المضيف." },
     closed: { en: "This room has closed. Ask the host for a new invite.", ar: "أُغلقت هذه الغرفة. اطلب دعوة جديدة من المضيف." },
     guest: { en: "Guest sign-in could not finish. Please try again.", ar: "تعذر إكمال الدخول كضيف. حاول مرة أخرى." },
     unavailable: { en: "The game server couldn’t open this room. Please try again.", ar: "تعذر على خادم اللعبة فتح هذه الغرفة. حاول مرة أخرى." },
@@ -514,17 +515,18 @@ export default function HomePage() {
     setJoinWait(null);
     setLoading(true);
     try {
-      let roomId = invitedRoomId;
-      if (!roomId) {
-        const lookup = await lookupRoomCode(`${API}/api/games/join/${joinCode}`, request.signal, () => setJoinWait("retrying"));
-        if (joinRequest.current !== request) return;
-        if ("error" in lookup) {
-          setJoinError(lookup.error);
-          return;
-        }
-        if (request.signal.aborted) throw new Error("Room lookup timed out");
-        roomId = lookup.roomId;
+      const invitePath = invitedRoomId ? `invite/${encodeURIComponent(invitedRoomId)}` : `join/${joinCode}`;
+      const lookup = await lookupRoomInvite(`${API}/api/games/${invitePath}`, request.signal, () => setJoinWait("retrying"));
+      if (joinRequest.current !== request) return;
+      if ("error" in lookup) {
+        setJoinError(invitedRoomId && lookup.error === "invalid" ? "missingInvite" : lookup.error);
+        return;
       }
+      if (request.signal.aborted || (invitedRoomId && lookup.roomId !== invitedRoomId)) {
+        setJoinError("unavailable");
+        return;
+      }
+      const roomId = lookup.roomId;
 
       if (!useGameStore.getState().userId) {
         failure = "guest";
@@ -774,7 +776,7 @@ export default function HomePage() {
             {nameField}
             {joinError && <p id="join-code-error" role="alert" className={styles.error}>{T.joinErrors[joinError][language]}</p>}
             {joinWait && <p role="status" className={styles.intro}>{joinWait === "retrying"
-              ? (isRTL ? "جارٍ إعادة التحقق من الرمز تلقائيًا أثناء الاتصال بالخادم…" : "Retrying your room code while the game server connects…")
+              ? (isRTL ? "جارٍ إعادة التحقق من الدعوة أثناء الاتصال بخادم اللعبة…" : "Retrying your invite while the game server connects…")
               : (isRTL ? "يستغرق خادم اللعبة وقتًا أطول للرد…" : "The game server is taking longer to respond…")}</p>}
             <button type="submit" ref={joinSubmit} className={styles.primaryButton} aria-busy={loading} disabled={loading || !canJoin || invalidName}>{loading
               ? invitedAsSpectator ? (isRTL ? "جارٍ فتح المعركة..." : "Opening match...") : (isRTL ? "جارٍ الانضمام..." : "Joining...")

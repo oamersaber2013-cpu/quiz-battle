@@ -82,14 +82,34 @@ test("explains an unsupported guest name before sending a join request", async (
   expect(requests).toEqual([]);
 });
 
-test("keeps an older direct invitation and spectator intent on a fresh browser", async ({ page }) => {
-  await page.goto("/lobby/older-browser-room?spectate=true");
-  await expect(page).toHaveURL(/\?room=older-browser-room&lang=en&spectate=true$/);
-  await expect(page.getByRole("heading", { name: "Join invited room" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Enter your warrior name", exact: true })).toBeFocused();
-  await expect(page.getByRole("button", { name: "Watch match", exact: true })).toBeEnabled();
-  await expect(page.getByRole("textbox", { name: "Join Code", exact: true })).toHaveCount(0);
-});
+for (const [path, action, suffix] of [
+  ["/game/older-browser-room", "Join room", ""],
+  ["/lobby/older-browser-room?spectate=true", "Watch match", "&spectate=true"],
+] as const) {
+  test(`keeps a closed direct invite on the form for ${action}`, async ({ page, baseURL }) => {
+    const requests: string[] = [];
+    const headers = { "Access-Control-Allow-Origin": "*" };
+    await page.route("**/api/games/invite/older-browser-room", async route => {
+      requests.push("lookup");
+      await route.fulfill({ status: 404, headers, json: { error: "Game not found" } });
+    });
+    await page.route("**/api/auth/guest", async route => {
+      requests.push("guest");
+      await route.abort();
+    });
+    await page.goto(path);
+    const inviteUrl = new URL(`/?room=older-browser-room&lang=en${suffix}`, baseURL).href;
+    await expect(page).toHaveURL(inviteUrl);
+    await expect(page.getByRole("heading", { name: "Join invited room" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Enter your warrior name", exact: true })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Join Code", exact: true })).toHaveCount(0);
+    expect(requests).toEqual([]);
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "This invite doesn’t lead to an open room." })).toBeVisible();
+    await expect(page).toHaveURL(inviteUrl);
+    expect(requests).toEqual(["lookup"]);
+  });
+}
 
 test("accepts a formatted copied code and leaves an overlong code invalid", async ({ page }) => {
   await page.goto("/");

@@ -517,6 +517,9 @@ async function endGame(
   const answerHistory = answerHistories.get(game.gameId) || new Map<string, ScoredAnswer[]>();
   const results = computeFinalResults(game.players, answerHistory, game.difficulty);
   if (game.mode === GameMode.Survival) {
+    // Elimination can finish the match before the rest of its questions are asked.
+    game.totalRounds = game.currentRound;
+    game.questions = game.questions.slice(0, game.currentRound);
     // Survival standings put remaining competitors ahead of eliminated players;
     // their earned quiz scores remain unchanged.
     results.sort((a, b) => Number(game.players[a.userId].isEliminated) - Number(game.players[b.userId].isEliminated) || b.score - a.score);

@@ -96,7 +96,9 @@ describe("Survival completion", () => {
     expect(game.players.host.isEliminated).toBe(false);
     expect(emit.mock.calls.filter(([event]) => event === "game:question")).toHaveLength(1);
     expect(emit.mock.calls.filter(([event]) => event === "game:end")).toHaveLength(1);
-    expect(saveGameSession).toHaveBeenCalledWith(expect.objectContaining({ winnerId: "host" }));
+    expect(saveGameSession).toHaveBeenCalledWith(expect.objectContaining({
+      winnerId: "host", totalRounds: 1, questionIds: ["survival-1"],
+    }));
   });
 
   it("lets an originally solo survivor keep playing after a correct first round", async () => {

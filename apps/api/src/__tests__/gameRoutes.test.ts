@@ -59,6 +59,28 @@ it.each(Object.values(GameMode))("resolves a %s lobby and running room without r
   } finally { await app.close(); }
 });
 
+it.each([false, true])("checks a direct invite before guest registration (private: %s)", async isPrivate => {
+  const app = await createApp();
+  try {
+    const created = await app.inject({ method: "POST", url: "/api/games", headers: auth("host"),
+      payload: { ...config, isPrivate, password: isPrivate ? "invite-test-password" : undefined } });
+    expect(created.statusCode).toBe(201);
+    const { gameId } = created.json();
+    const url = `/api/games/invite/${gameId}`;
+    for (const status of [GameStatus.Lobby, GameStatus.Question]) {
+      rooms.get(gameId).status = status;
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ gameId });
+      expect(response.headers["cache-control"]).toBe("no-store");
+    }
+    rooms.delete(gameId);
+    const closed = await app.inject({ method: "GET", url });
+    expect(closed.statusCode).toBe(404);
+    expect(closed.headers["cache-control"]).toBe("no-store");
+  } finally { await app.close(); }
+});
+
 it("returns an expired invitation when a completed room has been removed", async () => {
   const app = await createApp();
   try {

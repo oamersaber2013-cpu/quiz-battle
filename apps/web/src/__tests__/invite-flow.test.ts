@@ -154,14 +154,60 @@ it("stops retries when the browser reports that it is offline", async () => {
   expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
-it("resumes an older direct room invitation after choosing a guest name", async () => {
-  location("?room=older-room&lang=en&spectate=true");
+it.each(["", "&spectate=true"])("checks a direct invitation before creating a guest (%s)", async spectator => {
+  location(`?room=older-room&lang=en${spectator}`);
   await act(async () => { view = create(createElement(HomePage)); });
   expect(text(view.root.findByType("h1").props.children)).toBe("Join invited room");
-  mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ userId: "guest-1", username: "Guest", token: "fixture-token", isGuest: true }) });
-  await act(async () => view.root.findByType("form").props.onSubmit({ preventDefault: jest.fn() }));
-  expect(mockRouter.push).toHaveBeenCalledWith("/lobby/older-room?spectate=true");
+  expect(mockFetch).not.toHaveBeenCalled();
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 503 })
+    .mockResolvedValueOnce(success({ gameId: "older-room" }))
+    .mockResolvedValueOnce(success(guest));
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = submitInvite(); void submitInvite(); });
+  expect(text(view.root.findByProps({ role: "status" }).props.children)).toMatch(/Retrying/);
+  await act(async () => { await jest.advanceTimersByTimeAsync(3000); await attempt; });
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
+    "https://quiz.example/api/games/invite/older-room", "https://quiz.example/api/games/invite/older-room", "https://quiz.example/api/auth/guest",
+  ]);
+  expect(mockRouter.push).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).toHaveBeenCalledWith(spectator ? "/lobby/older-room?spectate=true" : "/lobby/older-room");
+});
+
+it.each([["en", ""], ["ar", "&spectate=true"]])("explains an unavailable direct invitation in %s without signing in", async (lang, spectator) => {
+  location(`?room=closed-room&lang=${lang}${spectator}`);
+  mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
+  await act(async () => { view = create(createElement(HomePage)); });
+  await act(async () => { await submitInvite(); });
+  expect(text(view.root.findByProps({ role: "alert" }).props.children)).toContain(lang === "ar"
+    ? "لا توجد غرفة مفتوحة لهذه الدعوة" : "This invite doesn’t lead to an open room");
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(["https://quiz.example/api/games/invite/closed-room"]);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  expect(useGameStore.getState().userId).toBeNull();
+});
+
+it("ignores a cancelled direct invitation when its lookup completes", async () => {
+  location("?room=older-room&spectate=true");
+  let complete!: (response: unknown) => void;
+  mockFetch.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  await act(async () => { view = create(createElement(HomePage)); });
+  let attempt!: Promise<void>;
+  await act(async () => { attempt = submitInvite(); });
+  act(() => button("Back").props.onClick());
+  expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+  await act(async () => { complete(success({ gameId: "older-room" })); await attempt; });
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(["https://quiz.example/api/games/invite/older-room"]);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+});
+
+it("keeps a signed-in visitor on the form if a direct lookup returns another room", async () => {
+  location("?room=older-room");
+  useGameStore.getState().setAuth({ userId: "signed-player", username: "Player", token: "fixture-token" });
+  mockFetch.mockResolvedValueOnce(success({ gameId: "another-room" }));
+  await act(async () => { view = create(createElement(HomePage)); });
+  await act(async () => { await submitInvite(); });
   expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  expect(text(view.root.findByProps({ role: "alert" }).props.children)).toMatch(/try again/i);
 });
 
 it("normalizes copied room-code whitespace and directional marks without truncating invalid codes", () => {

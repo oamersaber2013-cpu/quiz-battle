@@ -293,7 +293,8 @@ const T = {
   joinCode: { en: "🔗 Join Code", ar: "🔗 كود الانضمام" },
   joinErrors: {
     format: { en: "Enter a 6-character room code", ar: "أدخل رمز غرفة مكوناً من 6 خانات" },
-    invalid: { en: "Invalid join code", ar: "رمز الغرفة غير صحيح" },
+    invalid: { en: "No open room uses this code. Check the code or ask the host for a new invite.", ar: "لا توجد غرفة مفتوحة بهذا الرمز. تحقق من الرمز أو اطلب دعوة جديدة من المضيف." },
+    closed: { en: "This room has closed. Ask the host for a new invite.", ar: "أُغلقت هذه الغرفة. اطلب دعوة جديدة من المضيف." },
     guest: { en: "Guest sign-in could not finish. Please try again.", ar: "تعذر إكمال الدخول كضيف. حاول مرة أخرى." },
     unavailable: { en: "The game server couldn’t open this room. Please try again.", ar: "تعذر على خادم اللعبة فتح هذه الغرفة. حاول مرة أخرى." },
     offline: { en: "You appear to be offline. Reconnect and try again.", ar: "يبدو أنك غير متصل بالإنترنت. أعد الاتصال ثم حاول مرة أخرى." },
@@ -768,11 +769,10 @@ export default function HomePage() {
             <p id="join-code-help" className={styles.intro}>{canJoin ? inviteHelp
               : (isRTL ? "أدخل رمز الغرفة المكون من 6 خانات." : "Enter the 6-character room code.")}</p>
             {!invitedRoomId && <input ref={joinCodeInput} className={styles.codeInput} aria-labelledby="join-code-heading" aria-describedby={joinError ? "join-code-help join-code-error" : "join-code-help"}
-              aria-invalid={joinError === "invalid" || joinError === "format"} autoCapitalize="characters" autoComplete="off" spellCheck={false} dir="ltr" readOnly={loading}
+              aria-invalid={joinError === "invalid" || joinError === "closed" || joinError === "format"} autoCapitalize="characters" autoComplete="off" spellCheck={false} dir="ltr" readOnly={loading}
               value={joinCode} onChange={event => { setJoinCode(normalizeRoomCode(event.target.value)); setJoinError(null); }} placeholder="ABCXYZ" maxLength={32} />}
             {nameField}
             {joinError && <p id="join-code-error" role="alert" className={styles.error}>{T.joinErrors[joinError][language]}</p>}
-            {joinError === "invalid" && <p className={styles.intro}>{isRTL ? "إذا انتهت الغرفة، اطلب رمزًا جديدًا من المضيف." : "If the room has closed, ask the host for a new code."}</p>}
             {joinWait && <p role="status" className={styles.intro}>{joinWait === "retrying"
               ? (isRTL ? "جارٍ إعادة التحقق من الرمز تلقائيًا أثناء الاتصال بالخادم…" : "Retrying your room code while the game server connects…")
               : (isRTL ? "يستغرق خادم اللعبة وقتًا أطول للرد…" : "The game server is taking longer to respond…")}</p>}

@@ -48,7 +48,7 @@ test("opens a fresh Arabic invitation and explains an expired code without losin
   expect(guestRequests).toBe(0);
   await page.getByRole("textbox", { name: "ادخل اسمك", exact: true }).fill("زائر الجوال");
   await page.getByRole("button", { name: "انضم إلى الغرفة", exact: true }).click();
-  await expect(page.locator("main").getByRole("alert")).toHaveText("رمز الغرفة غير صحيح");
+  await expect(page.locator("main").getByRole("alert")).toHaveText("لا توجد غرفة مفتوحة بهذا الرمز. تحقق من الرمز أو اطلب دعوة جديدة من المضيف.");
   await expect(code).toHaveValue("AB12CD");
   await expect(code).toHaveAttribute("aria-invalid", "true");
   expect(guestRequests).toBe(0);

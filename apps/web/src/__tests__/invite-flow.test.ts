@@ -110,7 +110,7 @@ it.each(["lookup", "guest", "unmount"])("cancels a pending %s without applying l
   expect(useGameStore.getState().userId).toBeNull();
 });
 
-it.each([[404, "Invalid join code"], [410, "Invalid join code"], [429, "Too many attempts"]] as const)(
+it.each([[404, "No open room uses this code"], [410, "This room has closed"], [429, "Too many attempts"]] as const)(
   "keeps a %i room lookup on the form without retrying or allocating a guest", async (status, message) => {
     mockFetch.mockResolvedValueOnce({ ok: false, status });
     await openInvite();

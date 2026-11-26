@@ -12,7 +12,7 @@ import { prisma } from "@quiz-battle/db";
 import { DEFAULT_CUSTOM_SETTINGS, PowerUpType, type CustomGameSettings } from "@quiz-battle/shared";
 import { KEYS } from "../lib/redis";
 import { hasCuratedQuestions } from "../lib/questions";
-import { setActiveGame } from "../lib/gameOrchestrator";
+import { getActiveGame, setActiveGame } from "../lib/gameOrchestrator";
 import type { JWTPayload } from "./auth";
 import { hasRoomAccess, protectRoom, validRoomPassword } from "../lib/roomAccess";
 
@@ -230,17 +230,22 @@ export const gamesRouter: FastifyPluginAsync = async (app) => {
     const redis = (app as unknown as { redis: import("../lib/redis").SafeRedis }).redis;
     const code = req.params.code.toUpperCase();
 
-    // Try Redis first, then local map
-    const gameId = (redis ? await redis.get(KEYS.joinCode(code)) : null) || localJoinCodes.get(code) || null;
-    if (!gameId) return reply.status(404).send({ error: "Game not found" });
-
-    const { getActiveGame } = await import("../lib/gameOrchestrator");
-    return reply.send({ gameId, isPrivate: !!getActiveGame(gameId)?.isPrivate });
+    reply.header("Cache-Control", "no-store");
+    const redisId = redis ? await redis.get(KEYS.joinCode(code)) : null;
+    const localId = localJoinCodes.get(code);
+    let game = localId ? getActiveGame(localId) : undefined;
+    if (game?.joinCode !== code) {
+      if (localId) localJoinCodes.delete(code);
+      game = redisId ? getActiveGame(redisId) : undefined;
+    }
+    if (game?.joinCode === code) return reply.send({ gameId: game.gameId, isPrivate: !!game.isPrivate });
+    // Redis retains the code until its TTL; a lookup must not delete a newer reservation.
+    if (localId || redisId) return reply.status(410).send({ error: "Room has expired" });
+    return reply.status(404).send({ error: "Game not found" });
   });
 
   // GET /api/games/:gameId — Get game state (lobby info)
   app.get<{ Params: { gameId: string } }>("/:gameId", async (req, reply) => {
-    const { getActiveGame } = await import("../lib/gameOrchestrator");
     const game = getActiveGame(req.params.gameId);
     if (!game) return reply.status(404).send({ error: "Game not found" });
     if (game.isPrivate) {

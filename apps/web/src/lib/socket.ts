@@ -66,7 +66,9 @@ export function connectSocket(
   const previousAuth = socket?.auth as typeof auth | undefined;
   if (socket && previousAuth?.userId === userId && previousAuth?.token === token) {
     socket.auth = auth;
-    if (!socket.connected) socket.connect();
+    // An open engine can still be waiting for namespace authentication.
+    // Calling connect() again in that window sends a second CONNECT packet.
+    if (!socket.connected && (!socket.active || socket.io.engine?.readyState === "closed")) socket.connect();
     return socket;
   }
 

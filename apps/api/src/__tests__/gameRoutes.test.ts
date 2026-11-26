@@ -10,7 +10,7 @@ import { Difficulty, GameMode, GameStatus, PowerUpType } from "@quiz-battle/shar
 import { gamesRouter } from "../routes/games";
 import { getActiveGame, setActiveGame, getAllActiveGames } from "../lib/gameOrchestrator";
 import { authorizeRoomAccess, removeRoomAccess } from "../lib/roomAccess";
-import { SafeRedis } from "../lib/redis";
+import { KEYS, SafeRedis } from "../lib/redis";
 import { sanitizeInput } from "../lib/sanitize";
 
 const rooms = new Map<string, any>();
@@ -27,10 +27,10 @@ beforeEach(() => {
 });
 afterEach(() => { removeRoomAccess("test-room"); });
 
-async function createApp() {
+async function createApp(redis = new SafeRedis(null)) {
   const app = Fastify();
   await app.register(fastifyJwt, { secret });
-  app.decorate("redis", new SafeRedis(null));
+  app.decorate("redis", redis);
   app.decorate("authenticate", async (req, reply) => {
     try { await req.jwtVerify(); }
     catch { return reply.status(401).send({ error: "Unauthorized" }); }
@@ -41,6 +41,51 @@ async function createApp() {
 }
 
 const config = { mode: GameMode.Classic, difficulty: Difficulty.Novice, rounds: 1, isPrivate: true };
+
+it.each(Object.values(GameMode))("resolves a %s lobby and running room without revealing private data", async mode => {
+  const app = await createApp();
+  try {
+    const created = await app.inject({ method: "POST", url: "/api/games", headers: auth("host"),
+      payload: { ...config, mode, password: "warrior-secret" } });
+    expect(created.statusCode).toBe(201);
+    const { gameId, joinCode } = created.json();
+    const url = `/api/games/join/${joinCode.toLowerCase()}`;
+    for (const status of [GameStatus.Lobby, GameStatus.Question]) {
+      rooms.get(gameId).status = status;
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ gameId, isPrivate: true });
+    }
+  } finally { await app.close(); }
+});
+
+it("returns an expired invitation when a completed room has been removed", async () => {
+  const app = await createApp();
+  try {
+    const created = await app.inject({ method: "POST", url: "/api/games", headers: auth("host"),
+      payload: { ...config, isPrivate: false } });
+    expect(created.statusCode).toBe(201);
+    const { gameId, joinCode } = created.json();
+    rooms.delete(gameId);
+    const expired = await app.inject({ method: "GET", url: `/api/games/join/${joinCode}` });
+    expect(expired.statusCode).toBe(410);
+    expect(expired.json()).toEqual({ error: "Room has expired" });
+    expect(expired.headers["cache-control"]).toContain("no-store");
+    expect((await app.inject({ method: "GET", url: "/api/games/join/000000" })).statusCode).toBe(404);
+  } finally { await app.close(); }
+});
+
+it("does not let a stale Redis mapping resolve an unrelated active game", async () => {
+  const redis = new SafeRedis(null);
+  const app = await createApp(redis);
+  try {
+    rooms.set("new-room", { gameId: "new-room", joinCode: "NEW123", isPrivate: true });
+    await redis.set(KEYS.joinCode("OLD123"), "new-room", "EX", 7200);
+    const response = await app.inject({ method: "GET", url: "/api/games/join/OLD123" });
+    expect(response.statusCode).toBe(410);
+    expect(response.json()).toEqual({ error: "Room has expired" });
+  } finally { await redis.del(KEYS.joinCode("OLD123")); await app.close(); }
+});
 
 it("uses validated Custom settings for the actual room and response", async () => {
   const app = await createApp();

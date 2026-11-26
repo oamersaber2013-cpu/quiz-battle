@@ -1,6 +1,6 @@
 import { isRoomId } from "./roomInvites";
 
-type LookupResult = { roomId: string } | { error: "invalid" | "rateLimited" | "unavailable" | "offline" };
+type LookupResult = { roomId: string } | { error: "invalid" | "closed" | "rateLimited" | "unavailable" | "offline" };
 
 function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -26,7 +26,8 @@ export async function lookupRoomCode(url: string, signal: AbortSignal, onRetry: 
         const data = await response.json();
         return isRoomId(data?.gameId) ? { roomId: data.gameId } : { error: "unavailable" };
       }
-      if (response.status === 404 || response.status === 410) return { error: "invalid" };
+      if (response.status === 404) return { error: "invalid" };
+      if (response.status === 410) return { error: "closed" };
       if (response.status === 429) return { error: "rateLimited" };
       if (![408, 500, 502, 503, 504].includes(response.status)) return { error: "unavailable" };
     } catch {

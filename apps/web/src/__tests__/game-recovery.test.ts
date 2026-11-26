@@ -9,11 +9,13 @@ jest.mock("@/lib/sounds", () => ({ soundManager: { play: jest.fn() } }));
 
 class FakeSocket {
   connected = false;
+  active = false;
+  io = { engine: { readyState: "opening" } };
   auth: Record<string, unknown> = {};
   handlers = new Map<string, Set<(...args: any[]) => void>>();
   emit = jest.fn();
-  connect = jest.fn(() => this);
-  disconnect = jest.fn(() => { this.connected = false; this.dispatch("disconnect"); });
+  connect = jest.fn(() => { this.active = true; return this; });
+  disconnect = jest.fn(() => { this.active = false; this.connected = false; this.dispatch("disconnect"); });
   removeAllListeners = jest.fn(() => this.handlers.clear());
   on(event: string, handler: (...args: any[]) => void) {
     const handlers = this.handlers.get(event) || new Set();
@@ -83,6 +85,37 @@ afterEach(() => {
 describe("room membership recovery", () => {
   const callbacks = () => ({ onJoining: jest.fn(), onJoined: jest.fn(), onError: jest.fn() });
   const typed = (socket: FakeSocket) => socket as unknown as ReturnType<typeof getSocket>;
+
+  it("reuses the pending guest handshake when the lobby mounts before its authentication reply", () => {
+    const guest = () => connectSocket("player-1", "Warrior", "test-token", true) as unknown as FakeSocket;
+    const socket = guest();
+    expect(guest()).toBe(socket);
+    socket.io.engine.readyState = "open";
+    expect(guest()).toBe(socket);
+    const events = callbacks();
+    const cleanup = subscribeGameRoom(typed(socket), "battle-1", false, events);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    expect(socket.emit).not.toHaveBeenCalled();
+    socket.connected = true;
+    socket.dispatch("connect");
+    const joins = socket.emit.mock.calls.filter(([event]) => event === "game:join");
+    expect(joins).toHaveLength(1);
+    joins[0][2]({ success: true });
+    expect(events.onJoined).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it("can connect again after the engine exhausts retries or the socket explicitly disconnects", () => {
+    const guest = () => connectSocket("player-1", "Warrior", "test-token", true) as unknown as FakeSocket;
+    const socket = guest();
+    socket.io.engine.readyState = "closed";
+    expect(socket.active).toBe(true);
+    guest();
+    expect(socket.connect).toHaveBeenCalledTimes(2);
+    socket.disconnect();
+    guest();
+    expect(socket.connect).toHaveBeenCalledTimes(3);
+  });
 
   it("samples server time on connection and reconnect and ignores stale acknowledgments", () => {
     const serverNow = Date.now();

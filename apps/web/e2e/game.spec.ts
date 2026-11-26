@@ -85,7 +85,7 @@ test("joins by keyboard and announces an invalid room code", async ({ page }) =>
   await expect(page.getByRole("textbox", { name: "Enter your warrior name" })).toHaveValue("Keyboard Guest");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("quiz-battle-storage") || "{}").state?.userId)).toBeFalsy();
   const joinError = page.locator("main").getByRole("alert");
-  await expect(joinError).toHaveText("Invalid join code");
+  await expect(joinError).toHaveText("No open room uses this code. Check the code or ask the host for a new invite.");
   await expect(code).toHaveAttribute("aria-invalid", "true");
   await code.fill("ab12ce");
   await expect(joinError).toHaveCount(0);

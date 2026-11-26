@@ -25,6 +25,7 @@ const socket = {
   emit: jest.fn(),
   emitWithAck: jest.fn(),
   timeout: jest.fn(),
+  connect: jest.fn(),
   disconnect: jest.fn(),
   removeAllListeners: jest.fn(() => serverHandlers.clear()),
 };

@@ -11,23 +11,46 @@ let socket: TypedSocket | null = null;
 
 const API_URL = getApiOrigin();
 
+function createSocket(auth: TypedSocket["auth"]): TypedSocket {
+  const directTransportTimeout = 2000;
+  const directTransports = ["websocket", "polling"];
+  const client: TypedSocket = io(API_URL, {
+    autoConnect: false,
+    transports: directTransports,
+    tryAllTransports: true,
+    timeout: directTransportTimeout,
+    reconnectionAttempts: 5,
+    auth,
+  });
+
+  let pollingFirst = false;
+  client.on("connect_error", () => {
+    if (!client.active || pollingFirst) return; // Only recover transport failures.
+    // A proxy can swallow the upgrade without reporting a transport error.
+    // On the next attempt let polling open with the normal cold-start budget.
+    pollingFirst = true;
+    client.io.opts.transports = ["polling", "websocket"];
+    client.io.timeout(20000);
+    client.once("connect", () => {
+      // A later reconnect may use a different network.
+      pollingFirst = false;
+      client.io.opts.transports = directTransports;
+      client.io.timeout(directTransportTimeout);
+    });
+  });
+  registerHandlers(client);
+  return client;
+}
+
 export function getSocket(): TypedSocket {
   if (!socket) {
     const store = useGameStore.getState();
-    socket = io(API_URL, {
-      autoConnect: false,
-      reconnection: true,
-      reconnectionAttempts: 5,
-      reconnectionDelay: 1000,
-      auth: {
-        token: store.token,
-        userId: store.userId,
-        username: store.username,
-        guestId: store.isGuest ? store.userId : undefined,
-      },
-    }) as TypedSocket;
-
-    registerHandlers(socket);
+    socket = createSocket({
+      token: store.token,
+      userId: store.userId,
+      username: store.username,
+      guestId: store.isGuest ? store.userId : undefined,
+    });
   }
   return socket;
 }
@@ -48,14 +71,8 @@ export function connectSocket(
 
   disconnectSocket();
 
-  socket = io(API_URL, {
-    autoConnect: true,
-    reconnection: true,
-    reconnectionAttempts: 5,
-    auth,
-  }) as TypedSocket;
-
-  registerHandlers(socket);
+  socket = createSocket(auth);
+  socket.connect();
   return socket;
 }
 
@@ -216,6 +233,14 @@ function registerHandlers(s: TypedSocket) {
   s.on("game:question", ({ question, round, totalRounds, serverNow, questionStartedAt }) => {
     synchronizeServerClock(serverNow);
     useGameStore.getState().setQuestion(question, round, totalRounds, questionStartedAt);
+  });
+
+  s.on("game:answerAccepted", ({ gameId, questionId, round, answer, answeredAt }) => {
+    const state = useGameStore.getState();
+    if (state.gameId === gameId && state.currentQuestion?.id === questionId &&
+        state.currentRound === round && state.status === GameStatus.Question) {
+      useGameStore.setState({ selectedAnswer: answer, answeredAt });
+    }
   });
 
   s.on("game:answerResult", ({ userId, correct, scoreDelta, newScore, correctIndex, correctIndices, correctOrder, correctAnswer }) => {

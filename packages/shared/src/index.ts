@@ -442,6 +442,13 @@ export interface ServerToClientEvents {
     round: number;
     totalRounds: number;
   }) => void;
+  "game:answerAccepted": (data: {
+    gameId: string;
+    questionId: string;
+    round: number;
+    answer: SubmittedAnswer;
+    answeredAt: number;
+  }) => void;
   "game:answerResult": (data: {
     userId: string;
     correct: boolean;

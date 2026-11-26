@@ -626,10 +626,10 @@ export async function handlePlayerAnswer(
   // Freeze blocks answer submission while active.
   if (isPlayerFrozen(game, userId)) return;
 
-  // Anti-cheat: validate timing
-  if (!isTimingValid(clientTimestamp, game.questionStartTime, getEffectiveTimeLimitMs(game, userId, q))) return;
+  const receivedAt = Date.now();
+  if (!isTimingValid(clientTimestamp, game.questionStartTime, getEffectiveTimeLimitMs(game, userId, q), receivedAt)) return;
 
-  const latencyMs = Date.now() - game.questionStartTime;
+  const latencyMs = receivedAt - game.questionStartTime;
   const isCorrect = isAnswerCorrect(q, answer);
   
   // Record answer for anti-cheat analysis
@@ -638,13 +638,13 @@ export async function handlePlayerAnswer(
     questionId,
     answerTime: latencyMs,
     correct: isCorrect,
-    timestamp: Date.now(),
+    timestamp: receivedAt,
   });
   
   game.answersThisRound[userId] = {
     answer,
     ...(typeof answer === "number" ? { index: answer } : {}),
-    timestamp: Date.now(), latencyMs,
+    timestamp: receivedAt, latencyMs,
   };
 }
 

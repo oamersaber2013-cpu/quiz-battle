@@ -47,13 +47,13 @@ describe("Typed answers through a live round", () => {
     jest.restoreAllMocks();
   });
 
-  async function begin(type: QuestionType, key: Record<string, unknown>, options = ["One", "Two", "Three"]) {
+  async function begin(type: QuestionType, key: Record<string, unknown>, options = ["One", "Two", "Three"], elapsedMs = 500) {
     (fetchQuestions as jest.Mock).mockResolvedValue([{
       id: "typed-q", category: "general", difficulty: Difficulty.Sage, type,
       text: "Question", options, timeLimit: 15, correctIndex: -1, ...key,
     }]);
     running = startGame(io, redis, game.gameId);
-    await jest.advanceTimersByTimeAsync(5500);
+    await jest.advanceTimersByTimeAsync(5000 + elapsedMs);
   }
 
   it.each([
@@ -168,6 +168,39 @@ describe("Typed answers through a live round", () => {
     expect(fetchQuestions).toHaveBeenLastCalledWith(
       Difficulty.Sage, 1, undefined, undefined, "en", game.gameId, { singleChoiceOnly: true }
     );
+  });
+
+  it("records both fast Chaos answers once and scores them from the server's receipt clock", async () => {
+    game.mode = GameMode.Chaos;
+    game.players.peer = { ...game.players.human, userId: "peer", username: "Peer", powerUpInventory: [] };
+    await begin(QuestionType.MultipleChoice, { correctIndex: 1 }, ["Wrong", "Correct"], 75);
+    const startedAt = game.questionStartTime;
+    expect(Date.now() - startedAt).toBe(75);
+    await handlePlayerAnswer(game, io, redis, "human", "typed-q", 1, Date.now());
+    await handlePlayerAnswer(game, io, redis, "human", "typed-q", 0, Date.now());
+    await jest.advanceTimersByTimeAsync(385);
+    // This player's estimate lags after reconnect, even though the server
+    // has been accepting answers to this question for 460ms.
+    await handlePlayerAnswer(game, io, redis, "peer", "typed-q", 1, startedAt - 40);
+    expect(game.answersThisRound).toMatchObject({
+      human: { index: 1, latencyMs: 75 }, peer: { index: 1, latencyMs: 460 },
+    });
+    await jest.advanceTimersByTimeAsync(5000);
+    await running;
+    const savedPlayers = (saveGameSession as jest.Mock).mock.calls[0][0].players;
+    for (const userId of ["human", "peer"]) {
+      expect(savedPlayers).toContainEqual(expect.objectContaining({ userId, correctAnswers: 1, totalAnswers: 1 }));
+    }
+  });
+
+  it("rejects an answer received outside the server window even when its client timestamp looks timely", async () => {
+    await begin(QuestionType.MultipleChoice, { correctIndex: 1 });
+    const startedAt = game.questionStartTime;
+    for (const receivedAt of [startedAt - 1, startedAt + 15501]) {
+      jest.setSystemTime(receivedAt);
+      await handlePlayerAnswer(game, io, redis, "human", "typed-q", 1, startedAt + 500);
+      expect(game.answersThisRound.human).toBeUndefined();
+    }
   });
 
   it("applies an accepted final Chaos ballot before persisting the standings", async () => {

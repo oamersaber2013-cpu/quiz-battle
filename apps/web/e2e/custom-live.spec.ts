@@ -146,8 +146,6 @@ for (const extraTime of [false, true]) {
         timing.push({ round, visibleAfterMs: Date.now() - event.receivedAt, firstTimer: await page.getByRole("timer").first().textContent() });
         await overflow(page);
         await overflow(peer);
-        // Match the API's 200ms minimum response time instead of simulating an impossible instant tap.
-        await page.waitForTimeout(Math.max(0, 350 - (Date.now() - event.receivedAt)));
         if (extraTime) {
           await page.getByRole("button", { name: /وقت إضافي/ }).click();
           await nextEvent(host.events, "game:powerUpApplied", data => data.type === "time_warp");

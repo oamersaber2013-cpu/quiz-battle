@@ -150,6 +150,22 @@ describe("Socket identity and room authority", () => {
     expect(handlePlayerAnswer).toHaveBeenCalledWith(game, io, {}, "player", "q1", answer, 123);
   });
 
+  it("confirms a recorded answer to its submitting socket before the round is revealed", async () => {
+    game.currentRound = 1;
+    game.questions = [{ id: "q1", options: ["A", "B"], correctIndex: 1 }];
+    const answeredAt = Date.now();
+    jest.mocked(handlePlayerAnswer).mockImplementationOnce(async () => {
+      game.answersThisRound.player = { answer: 0, timestamp: answeredAt, latencyMs: 75 };
+    });
+    connect(socket);
+    await handlers["player:answer"]({ gameId: "room", questionId: "q1", answer: 0, timestamp: answeredAt });
+    expect(socket.emit).toHaveBeenCalledWith("game:answerAccepted", {
+      gameId: "room", questionId: "q1", round: 1, answer: 0, answeredAt,
+    });
+    expect(io.to).not.toHaveBeenCalled();
+    expect(socket.to).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("reconciles an unaccepted tap with the player's recorded answer (already answered: %s)", async alreadyAnswered => {
     game.mode = GameMode.Custom;
     game.currentRound = 1;

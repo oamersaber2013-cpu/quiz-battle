@@ -341,11 +341,16 @@ export function registerSocketHandlers(io: TypedServer, redis: SafeRedis) {
       );
 
       if (game.questions[game.currentRound - 1]?.id !== questionId) return;
-      if (alreadyAnswered || !game.answersThisRound[userId]) {
+      const recorded = game.answersThisRound[userId];
+      const selection = recorded?.answer ?? recorded?.index;
+      if (!alreadyAnswered && recorded && selection !== undefined) {
+        socket.emit("game:answerAccepted", { gameId, questionId, round: game.currentRound,
+          answer: selection, answeredAt: recorded.timestamp });
+      } else {
         // The browser locks a tapped choice immediately. Reconcile a rejected
         // tap (or a second tab's choice) with this player's saved submission.
         socket.emit("game:stateSync", { room: roomSnapshot(game, userId) });
-        if (!game.answersThisRound[userId]) {
+        if (!recorded) {
           socket.emit("game:error", { message: game.language === "ar"
             ? "لم تُسجّل إجابتك. حاول مرة أخرى قبل انتهاء الوقت."
             : "Your answer wasn’t recorded. Try again before time runs out." });

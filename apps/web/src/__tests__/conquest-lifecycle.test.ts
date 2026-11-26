@@ -115,7 +115,7 @@ describe("Conquest draft controls", () => {
   });
 
   it("keeps a rostered player read-only on an explicit spectator route", () => {
-    act(() => { rendered = create(createElement(ConquestGame, { isSpectating: true })); });
+    act(() => { rendered = create(createElement<{ isSpectating?: boolean }>(ConquestGame, { isSpectating: true })); });
     const option = rendered.root.findByProps({ "data-answer-index": 0 });
     expect(option.props.disabled).toBe(true);
     act(() => option.props.onClick());

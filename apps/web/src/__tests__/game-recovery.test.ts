@@ -452,6 +452,18 @@ describe("answer wire payloads", () => {
     });
   });
 
+  it("applies a private answer receipt only to the active room, question and round", () => {
+    const socket = connectSocket("player-1", "Host", "test-token", true) as unknown as FakeSocket;
+    useGameStore.getState().syncRoom(room({ currentQuestion: question, questionStartedAt: Date.now() }));
+    const receipt = { gameId: "battle-1", round: 4, questionId: question.id, answer: 0, answeredAt: Date.now() + 75 };
+    for (const stale of [{ gameId: "other" }, { round: 3 }, { questionId: "previous" }]) {
+      socket.dispatch("game:answerAccepted", { ...receipt, ...stale });
+    }
+    expect(useGameStore.getState().selectedAnswer).toBeNull();
+    socket.dispatch("game:answerAccepted", receipt);
+    expect(useGameStore.getState()).toMatchObject({ selectedAnswer: 0, answeredAt: receipt.answeredAt, status: GameStatus.Question });
+  });
+
   it("retains the legacy numeric field for multiple-choice clients", () => {
     const socket = connectSocket("player-1", "محارب", "test-token", true) as unknown as FakeSocket;
     emitAnswer("battle-1", "question-1", 2);

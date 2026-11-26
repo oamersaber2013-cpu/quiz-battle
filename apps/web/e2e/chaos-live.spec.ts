@@ -111,9 +111,8 @@ test("finishes a real Arabic Chaos match with host ballot, power, spectator and 
         await overflow(target);
       }
       const hostAnswer = page.locator('[data-chaos-answer="0"]');
-      const peerAnswer = peer.locator('[data-chaos-answer="0"]');
+      const peerAnswer = peer.locator('[data-chaos-answer="1"]');
       await expect(watcher.locator('[data-chaos-answer="0"]')).toBeDisabled();
-      await page.waitForTimeout(Math.max(0, 350 - (Date.now() - questionEvent.at)));
       if (round === 1) {
         phase = "activate Time Warp and trigger peer visibility drama";
         const beforeTime = Number((await page.getByRole("timer", { name: "الوقت المتبقي للإجابة" }).textContent())!.replace(/[^0-9]/g, ""));
@@ -174,6 +173,15 @@ test("finishes a real Arabic Chaos match with host ballot, power, spectator and 
       } else {
         await Promise.all([hostAnswer.tap(), peerAnswer.tap()]);
       }
+      const accepted = await Promise.all([
+        received(host.events, "game:answerAccepted", data => data.round === round && data.questionId === question.id),
+        received(other.events, "game:answerAccepted", data => data.round === round && data.questionId === question.id),
+      ]);
+      expect(accepted.map(event => event.data.answer)).toEqual([0, 1]);
+      for (const observer of [host, other]) {
+        expect(observer.events.filter(event => event.name === "game:answerAccepted" && event.data.round === round)).toHaveLength(1);
+      }
+      expect(audience.events.filter(event => event.name === "game:answerAccepted")).toHaveLength(0);
       await expect.poll(() => host.events.filter(event => event.name === "game:answerResult" && event.data.userId === hostIdentity.userId).length).toBe(round);
       if (round === 1) {
         phase = "review first round";

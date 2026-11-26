@@ -65,8 +65,9 @@ test("keeps room drafts and accepted answers through a long offline period", asy
     await expect(answer).toHaveValue(ar ? "الدو" : "Doh");
     await expect(page.getByRole("button", { name: ar ? "أعد محاولة الاتصال" : "Retry connection", exact: true })).toBeVisible({ timeout: 15000 });
     await expect(page).toHaveURL(new RegExp(`/game/${gameId}$`));
-    await context.setOffline(false);
+    // Automatic reconnection can remove the retry button as soon as the network returns.
     await page.getByRole("button", { name: ar ? "أعد محاولة الاتصال" : "Retry connection", exact: true }).click();
+    await context.setOffline(false);
     await expect(answer).toBeEnabled({ timeout: 30000 });
     await expect(answer).toHaveValue(ar ? "الدو" : "Doh");
     await expect(chat).toHaveValue(ar ? "سأعود حالًا" : "Back in a moment");

@@ -54,22 +54,13 @@ export function calculateScoreDelta(params: {
 export function isTimingValid(
   clientTimestamp: number,
   questionStartTime: number,
-  timeLimitMs: number
+  timeLimitMs: number,
+  receivedAt = Date.now()
 ): boolean {
-  const serverNow = Date.now();
-  const elapsed = serverNow - questionStartTime;
-  const clientElapsed = clientTimestamp - questionStartTime;
-
-  // Reject if answer came before question was sent (impossible)
-  if (clientElapsed < 0) return false;
-
-  // Reject if answer came after time limit + 500ms tolerance
-  if (elapsed > timeLimitMs + 500) return false;
-
-  // Reject if client-reported time is impossibly fast (<200ms = bot-like)
-  if (clientElapsed < 200) return false;
-
-  return true;
+  // The browser estimates the server's clock. Only the server can establish
+  // whether this question was open when the answer arrived.
+  const elapsed = receivedAt - questionStartTime;
+  return Number.isFinite(clientTimestamp) && elapsed >= 0 && elapsed <= timeLimitMs + 500;
 }
 
 // Apply steal power-up: take points from target
